@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,25 @@ def parse_xml_with_recover(xml_path: str) -> ElementTree:
     # 修復!
     xml_source = xml_repair(xml_source)
     return ElementTree.fromstring(xml_source)
+
+
+def add_owner_permissions(directory: str) -> None:
+    """
+    所有者が読み書きできるように、権限を足す
+    unzip は ZIP に記録された権限を再現するため、権限が 000 で記録された
+    EPUB は、展開した本人でも読めない。
+    """
+    # 親の権限を先に直さないと中を辿れないので、上から順に処理する
+    for root, dirs, files in os.walk(directory):
+        for names, permissions in ((dirs, stat.S_IRWXU), (files, 0o600)):
+            for name in names:
+                path = os.path.join(root, name)
+                if os.path.islink(path):
+                    # chmod はリンク先に効くので、展開先の外を変えてしまう
+                    continue
+                mode = stat.S_IMODE(os.stat(path).st_mode)
+                if mode & permissions != permissions:
+                    os.chmod(path, mode | permissions)
 
 
 def convert_to_jpeg(
@@ -358,6 +378,7 @@ class EpubExtractor:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         ).communicate()
+        add_owner_permissions(self.temp_dir)
 
     def close(self, *, fail_silently=True) -> None:
         try:
